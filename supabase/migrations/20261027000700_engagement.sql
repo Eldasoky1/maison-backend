@@ -80,6 +80,12 @@ create trigger agent_availability_no_overlap
   before insert or update on public.agent_availability
   for each row execute function public.check_availability_overlap();
 
+-- LOCAL PATCH: timestamptz + interval is only STABLE, so it cannot be used in a generated column.
+-- Adding whole minutes is timezone independent, so an IMMUTABLE wrapper is safe.
+create or replace function public.add_minutes(ts timestamptz, mins integer)
+returns timestamptz language sql immutable parallel safe
+as $$ select ts + (mins * interval '1 minute') $$;
+
 create table if not exists public.viewing_requests (
   id               uuid primary key default gen_random_uuid(),
   client_id        uuid not null references public.profiles(id) on delete cascade,
@@ -92,7 +98,7 @@ create table if not exists public.viewing_requests (
   -- Deliberate exception 2 (documented): ends_at is a generated column, so the
   -- database — not the application — guarantees start + duration.
   ends_at          timestamptz generated always as (
-                     requested_start + (duration_minutes * interval '1 minute')
+                     public.add_minutes(requested_start, duration_minutes)
                    ) stored,
   status           public.viewing_status not null default 'requested',
   notes            text,

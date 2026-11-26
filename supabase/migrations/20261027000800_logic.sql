@@ -212,8 +212,11 @@ begin
   if p_client_id is null then
     raise exception 'client id is required' using errcode = '22004';
   end if;
-  -- A caller may only ask for their own matches. Service role (no JWT) may pass any id.
-  if v_uid is not null and v_uid <> p_client_id and not public.is_admin() then
+  -- A caller may only ask for their own matches (admins may ask for anyone).
+  -- The anon role has no uid, so a null uid alone must never be treated as trusted:
+  -- only a direct database session or the service role carries no user context.
+  if coalesce(auth.role(), '') = 'anon'
+     or (v_uid is not null and v_uid <> p_client_id and not public.is_admin()) then
     raise exception 'not allowed' using errcode = '42501';
   end if;
 
@@ -275,7 +278,7 @@ begin
       where pi.property_id = p.id and pi.is_cover limit 1
     ) img on true
     left join lateral (
-      select s.id, s.name, psty.score
+      select s.id, s.name, psty.confidence as score
       from public.property_styles psty
       join public.architectural_styles s on s.id = psty.style_id
       where psty.property_id = p.id and psty.is_primary
@@ -440,9 +443,10 @@ begin
 
   if v_previous is not null and new.price < v_previous then
     insert into public.notifications (recipient_id, type, property_id, body)
-    select distinct ci.client_id, 'price_drop', new.property_id,
+    select distinct co.client_id, 'price_drop', new.property_id,
            'The price of a home you saved has changed'
     from public.collection_items ci
+    join public.collections co on co.id = ci.collection_id
     where ci.property_id = new.property_id;
   end if;
   return new;
